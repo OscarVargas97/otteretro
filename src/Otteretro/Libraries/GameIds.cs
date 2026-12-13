@@ -42,7 +42,7 @@ public static partial class GameIds
 
     /// <summary>
     /// Juegos que vienen como carpeta, sin archivo que los diga: PS3 (`PS3_GAME\PARAM.SFO`), Vita y PS4 (`sce_sys\param.sfo`), PS5
-    /// (`sce_sys\param.json`) y Wii U (`meta\meta.xml`). Cada uno con su carpeta raíz.
+    /// (`sce_sys\param.json`), Wii U (`meta\meta.xml`) y Xbox (`MicrosoftGame.Config`). Cada uno con su carpeta raíz.
     /// </summary>
     public static List<(string Root, GameId Id)> Folders(string folder)
     {
@@ -66,6 +66,9 @@ public static partial class GameIds
             foreach (var meta in Directory.EnumerateFiles(folder, "meta.xml", options))
                 if (Path.GetFileName(Path.GetDirectoryName(meta))!.Equals("meta", StringComparison.OrdinalIgnoreCase) && WiiU(File.ReadAllText(meta)) is { } id)
                     found.Add((Path.GetDirectoryName(Path.GetDirectoryName(meta))!, id));
+            foreach (var config in Directory.EnumerateFiles(folder, "MicrosoftGame.Config", options))
+                if (Xbox(File.ReadAllText(config)) is { } id)
+                    found.Add((Path.GetDirectoryName(config)!, id));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
         // Una carpeta dentro de otra ya encontrada (la actualización de un juego, por ejemplo) no es otro juego.
@@ -211,6 +214,19 @@ public static partial class GameIds
         }
         return id is null && name is null ? null : new("ps5", id is null ? null : Dashed(id), name);
     }
+
+    /// <summary>Xbox en carpeta: `MicrosoftGame.Config` trae el TitleId y el nombre; Scarlett es Xbox Series X|S.</summary>
+    static GameId? Xbox(string xml)
+    {
+        var name = Attr(xml, "ShellVisuals", "DefaultDisplayName");
+        var titleId = Tag(xml, "TitleId");
+        if (name is null && titleId is null) return null;
+        var isScarlett = xml.Contains("Scarlett", StringComparison.OrdinalIgnoreCase);
+        return new(isScarlett ? "xseries" : "xone", titleId, name);
+    }
+
+    static string? Attr(string xml, string element, string attr) =>
+        Regex.Match(xml, $@"<{element}\b[^>]*\b{attr}=""([^""]+)""") is { Success: true } m ? System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim() : null;
 
     /// <summary>Wii U en carpeta: `meta\meta.xml` trae el nombre en inglés (o en español).</summary>
     static GameId? WiiU(string xml)
