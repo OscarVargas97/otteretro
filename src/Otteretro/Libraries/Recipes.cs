@@ -23,7 +23,8 @@ public record RecipeUpdates(string Source, string? Repo = null, string? Host = n
 /// <summary>Port: cómo se le entrega el archivo del juego, investigado en el catálogo (#449, otteretro-catalogo#182).</summary>
 /// <param name="Deliver">arg (con <paramref name="Args"/>), copy (a <paramref name="CopyTo"/>), none o manual.</param>
 /// <param name="Formats">Las extensiones del archivo de la persona que sirven; vacía, cualquiera.</param>
-public record RecipeGameFile(string Deliver, List<string>? Args = null, string? CopyTo = null, List<string>? Formats = null);
+/// <param name="Extracted">Switch: pide exefs/ y romfs/ en la carpeta del juego; se sacan de los NSP antes de jugar (#469).</param>
+public record RecipeGameFile(string Deliver, List<string>? Args = null, string? CopyTo = null, List<string>? Formats = null, bool Extracted = false);
 /// <param name="Apply">file, section, swap o argument (ver el esquema).</param>
 public record RecipePerGame(string? Config = null, string? Apply = null)
 {
@@ -52,6 +53,9 @@ public record RecipeOption(string Name, string File, string Format, string Key, 
 public record Recipe(string Id, string Name, string Kind, string Folder, string Detect)
 {
     public string? Parent { get; init; }
+    /// <summary>La receta con cuyo programa se juega (un core de RetroArch, #471) y dónde copiarle los archivos de sistema, relativo a él.</summary>
+    public string? Host { get; init; }
+    public string? SystemFolder { get; init; }
     /// <summary>Port: el juego que cubre (#193).</summary>
     public string? Game { get; init; }
     /// <summary>Port: el enlace de su fila de port, que manda en juego y consola (#384, de #382).</summary>

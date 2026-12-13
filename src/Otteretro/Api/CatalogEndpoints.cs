@@ -365,6 +365,39 @@ public static class CatalogEndpoints
             return TypedResults.Ok();
         });
 
+        // «Más › Mostrar en el explorador»: el archivo del juego, seleccionado en su carpeta.
+        api.MapPost("/sources/{id:long}/open", Results<Ok, NotFound, Conflict<ApiError>> (long id, AppSession s) =>
+        {
+            if (Db(s) is not { } db) return NoData();
+            using var c = db.Open();
+            if (c.QuerySingleOrDefault<string>("SELECT l.path || '/' || o.relative_path FROM source o JOIN library l ON l.id = o.library_id WHERE o.id = @id AND o.kind = 'file'", new { id })
+                is not { } file) return TypedResults.NotFound();
+            file = Path.GetFullPath(file);
+            if (!Path.Exists(file)) return TypedResults.Conflict(ApiError.Of("library.notConnected"));
+            if (!OperatingSystem.IsWindows()) return Endpoints.Open(Path.GetDirectoryName(file)!) ? TypedResults.Ok() : TypedResults.Conflict(ApiError.Of("link.openFailed"));
+            try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{file}\"")?.Dispose(); }
+            catch (System.ComponentModel.Win32Exception) { return TypedResults.Conflict(ApiError.Of("link.openFailed")); }
+            return TypedResults.Ok();
+        });
+
+        // «Convertir» (#469): saca exefs y romfs de los NSP para el port que los pide; devuelve la tarea.
+        api.MapPost("/versions/{id:long}/extract", Results<Ok<long>, BadRequest<ApiError>, Conflict<ApiError>> (long id, AppSession s) =>
+        {
+            if (Db(s) is not { } db) return NoData();
+            var (task, error) = Libraries.SwitchExtract.Enqueue(db, id);
+            return error is null ? TypedResults.Ok(task!.Value) : TypedResults.BadRequest(error);
+        });
+
+        // «Subir archivo» de la ficha (#465): el archivo llega crudo en el cuerpo; devuelve la tarea de importar.
+        api.MapPost("/games/{id:long}/upload", async Task<Results<Ok<long>, BadRequest<ApiError>, Conflict<ApiError>>> (long id, string name, HttpRequest request, AppSession s, CancellationToken ct) =>
+        {
+            if (Db(s) is not { } db) return NoData();
+            // Una ROM puede pasar del límite normal de un pedido; el servidor solo escucha en este equipo.
+            if (request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = null;
+            var (task, error) = await Libraries.Import.Upload(db, id, name, request.Body, ct);
+            return error is null ? TypedResults.Ok(task!.Value) : TypedResults.BadRequest(error);
+        });
+
         // «Detener» (#454): termina el juego abierto por Otteretro; la sesión la cierra quien la abrió.
         api.MapPost("/games/{id:long}/stop", Results<Ok, Conflict<ApiError>> (long id, AppSession s) =>
             Db(s) is not { } db ? NoData() : GameLauncher.Stop(db, id) is { } error ? TypedResults.Conflict(error) : TypedResults.Ok());

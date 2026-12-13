@@ -10,7 +10,9 @@ namespace Otteretro.Play;
 /// <param name="Criterion">El criterio de la regla que cumple (§8.3): pc, port (100 %), perfect (emulador perfecto) o playable.</param>
 /// <param name="Level">Qué tan jugable: 3 perfecto, 2 jugable, 1 parcial, 0 no funciona; null sin dato.</param>
 /// <param name="Installed">Se puede jugar ya; false: un port o un emulador con receta que falta instalar.</param>
-public record PlayOption(string Key, string Kind, string Name, string Criterion, int? Level, bool Installed);
+/// <param name="Install">La receta que falta instalar para jugarla: la del emulador o, si ya está, la de su host (RetroArch de melonDS DS, #471).</param>
+/// <param name="Extract">Un port que pide el juego de Switch extraído y todavía no lo está: antes de jugar, «Convertir» (#469).</param>
+public record PlayOption(string Key, string Kind, string Name, string Criterion, int? Level, bool Installed, bool Extract = false, string? Install = null);
 
 /// <summary>Cómo se juega una versión del juego (#398): sus opciones y la elegida.</summary>
 /// <param name="Chosen">La key de la elegida; null si no hay ninguna opción.</param>
@@ -79,7 +81,8 @@ public static class PlayChoice
         {
             var options = pcOwned.Select(p => new PlayOption($"pc:{p.Id}", Pc, p.Platform, Pc, null, true)).ToList();
             options.AddRange(ports.Where(p => p.Console == v.Platform).Select(p =>
-                new PlayOption($"port:{p.Id}", Port, p.Project, p.FullyPlayable ? Port : Playable, PortLevel(p.Status), p.Installed.Count > 0)));
+                new PlayOption($"port:{p.Id}", Port, p.Project, p.FullyPlayable ? Port : Playable, PortLevel(p.Status), p.Installed.Count > 0,
+                    p.RecipeId is not null && Recipes.Find(p.RecipeId)?.GameFile?.Extracted == true && SwitchExtract.Pending(db, v.Id) is not null)));
             options.AddRange(Emulators(db, gameId, v.Id, v.Platform, ports.Where(p => p.Console == v.Platform).ToList()));
             var (chosen, reason) = Choose(options, order, manual.GetValueOrDefault(v.Id));
             return new VersionPlay(v.Id, v.Platform, options, chosen, reason);
@@ -114,23 +117,43 @@ public static class PlayChoice
     {
         var effective = Profiles.Effective(db, version)?.EmulatorId;
         List<(string Id, string Name)> emulators;
+        bool dsiware;
         using (var c = db.Open())
+        {
             emulators = c.Query<(string, string)>("""
                 SELECT e.id, e.name FROM console_emulator ce JOIN emulator e ON e.id = ce.emulator_id
                 WHERE ce.console_id = @platform AND e.kind = 'emulator' ORDER BY e.id = @effective DESC, ce.is_base DESC, e.name
                 """, new { platform, effective }).ToList();
+            dsiware = platform == "ds" && IsDsiWare(db, c, version);
+        }
         // Sin instalar (#410): el que recomienda el catálogo para el juego y el base de la consola, si su receta se instala sola.
+        // Un DSiWare solo ofrece melonDS DS: el resto no lo arranca (#471).
         var missing = Recipes.All.Where(r => r.Kind == "emulator" && r.Updates is not null && r.Asset is not null && r.Consoles.Contains(platform)
-                && (r.RecommendedFor.Any(g => g.GameId == gameId) || r.BaseFor.Contains(platform)) && emulators.All(e => e.Id != r.Id))
-            .Select(r => (r.Id, r.Name, Installed: false));
+                && (r.RecommendedFor.Any(g => g.GameId == gameId) || r.BaseFor.Contains(platform) || dsiware && r.Id == DsiWare) && emulators.All(e => e.Id != r.Id))
+            .Select(r => (r.Id, r.Name, Installed: Profiles.InstallOf(db, r.Id, null) is not null));
         var compat = ports.Where(p => p.Emulator is not null && p.EmulatorLevel is not null).ToList();
-        return emulators.Select(e => (e.Id, e.Name, Installed: true)).Concat(missing)
+        return emulators.Select(e => (e.Id, e.Name, Installed: true)).Concat(missing).Where(e => !dsiware || e.Id == DsiWare)
             .OrderByDescending(e => Recipes.Find(e.Id)?.RecommendedFor.Any(g => g.GameId == gameId) == true).Select(e =>
         {
             var names = new[] { e.Name, Recipes.Find(e.Id)?.Name }.OfType<string>().ToList();
-            var level = compat.Where(p => p.Emulator!.Split('/').Any(r => names.Contains(r.Trim(), StringComparer.OrdinalIgnoreCase))).Max(p => p.EmulatorLevel);
-            return new PlayOption($"emulator:{e.Id}", "emulator", Recipes.Find(e.Id)?.Name ?? e.Name, level == 3 ? Perfect : Playable, level, e.Installed);
+            var level = dsiware ? 3
+                : compat.Where(p => p.Emulator!.Split('/').Any(r => names.Contains(r.Trim(), StringComparer.OrdinalIgnoreCase))).Max(p => p.EmulatorLevel);
+            // Un core no se juega sin su host: falta uno u otro, falta instalar.
+            var install = !e.Installed ? e.Id : Recipes.Find(e.Id)?.Host is { } host && Profiles.InstallOf(db, host, null) is null ? host : null;
+            return new PlayOption($"emulator:{e.Id}", "emulator", Recipes.Find(e.Id)?.Name ?? e.Name, level == 3 ? Perfect : Playable, level, install is null, Install: install);
         });
+    }
+
+    /// <summary>El emulador de los DSiWare (#471): RetroArch con melonDS DS, que lo instala en la NAND al jugar.</summary>
+    public const string DsiWare = "melonds-ds";
+
+    /// <summary>Si algún archivo de la versión, en un disco conectado, es un DSiWare.</summary>
+    static bool IsDsiWare(Database db, System.Data.IDbConnection c, long version)
+    {
+        var disks = Disk.List(db).Where(d => d.Connected).ToList();
+        return c.Query<(string LibraryId, string Relative)>(
+                "SELECT library_id, relative_path FROM source WHERE kind = 'file' AND version_id = @version AND relative_path LIKE '%.nds'", new { version })
+            .Any(r => disks.FirstOrDefault(d => d.Id == r.LibraryId) is { } disk && GameIds.IsDsiWare(Path.Combine(disk.Path, r.Relative)));
     }
 
     /// <summary>Elige a mano (manda sobre la regla). False si la versión no existe en el juego o la key no es una de sus opciones.</summary>
