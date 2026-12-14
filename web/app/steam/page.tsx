@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { Empty } from "@/components/Shell";
 import { Panels } from "@/components/Skeleton";
-import { SteamAccount, SteamGroups, steamExportQuery, steamQuery, useExport } from "@/components/Steam";
+import { SteamAccount, SteamGroups, SteamLibraryPanel, steamExportQuery, steamQuery, useExport } from "@/components/Steam";
 import { useDescribeError } from "@/lib/i18n";
 import type { SteamEntry } from "@/lib/types";
 
@@ -29,7 +29,7 @@ export default function Steam() {
   const pending = c.added.length + c.changed.length + c.removed.length;
 
   if (c.entries.length === 0 && c.removed.length === 0 && s.available.length === 0)
-    return <div className="content"><Empty title={t("emptyTitle")} text={t("emptyText")} /><div className="panel small"><SteamAccount status={s} /></div></div>;
+    return <div className="content"><Empty title={t("emptyTitle")} text={t("emptyText")} /><div className="panel small"><SteamAccount status={s} /></div><SteamLibraryPanel /></div>;
 
   return (
     <div className="content">
@@ -53,6 +53,7 @@ export default function Steam() {
           {run.error && <p className="error" role="alert">{describe(run.error)}</p>}
           {task?.detail && <span className="small" role="status">{describe(task.detail)}</span>}
         </div>
+        <SteamLibraryPanel />
         {c.entries.length === 0 && <p className="small muted">{t("noneMarked")}</p>}
         <SteamGroups entries={c.entries} marked
           badge={(e) => isAdded(e) ? <span className="ot-badge ot-badge-have">{t("new")}</span> : isChanged(e) ? <span className="ot-badge ot-badge-info">{t("changes")}</span> : null} />
