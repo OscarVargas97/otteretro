@@ -215,6 +215,11 @@
     "hash": "sha256-cbxDN4nuuwYF4kYoXeZr2HGFwB0GTu8QXrED7Hzz6ps="
   },
   {
+    "pname": "QRCoder",
+    "version": "1.9.0",
+    "hash": "sha256-VV9kfPLMXuedGumCPqVZy1Hnr2uPKqX69myxX1X9WeQ="
+  },
+  {
     "pname": "SQLitePCLRaw.bundle_e_sqlite3",
     "version": "2.1.13",
     "hash": "sha256-iaIW+AWdCcq8tFq3WsLxgLczMjwn1Bz5qYHcX1tcbA8="

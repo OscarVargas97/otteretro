@@ -355,7 +355,8 @@
         "exported": "Exportado a Steam: {added} nuevos, {changed} cambiados y {removed} quitados.",
         "noSrm": "Steam ROM Manager no está instalado: los manifiestos quedaron en {folder}. Instálalo en Herramientas y vuelve a exportar.",
         "srmFailed": "Steam ROM Manager terminó con error ({code}). Cierra Steam y prueba otra vez.",
-        "srmConfig": "No se pudo leer la configuración de Steam ROM Manager ({file}): revísala antes de exportar."
+        "srmConfig": "No se pudo leer la configuración de Steam ROM Manager ({file}): revísala antes de exportar.",
+        "familyFailed": "No se pudo leer el préstamo familiar. Prueba a actualizar; si sigue, conéctalo de nuevo."
       },
       "extra": {
         "progress": "{done} de {total} juegos",
@@ -966,7 +967,8 @@
         "owned": "Ya lo tienes verificado"
       },
       "noneTitle": "Nada que mostrar con este filtro",
-      "noneText": "Importa una carpeta, deja tus juegos en Entrada o prueba otro filtro."
+      "noneText": "Importa una carpeta, deja tus juegos en Entrada o prueba otro filtro.",
+      "familyShared": "Préstamo familiar"
     },
     "game": {
       "noneTitle": "Elige un juego",
@@ -1655,6 +1657,19 @@
     "more": "Agregar más juegos ({count})",
     "noneMarked": "No hay nada marcado: elige abajo qué llevar a Steam.",
     "emptyTitle": "Nada que exportar",
-    "emptyText": "Cuando tengas juegos en tus discos, márcalos aquí para llevarlos a Steam por saga."
+    "emptyText": "Cuando tengas juegos en tus discos, márcalos aquí para llevarlos a Steam por saga.",
+    "syncedAt": "Lista actualizada: {date}",
+    "neverSynced": "La lista de Steam todavía no se ha actualizado.",
+    "sync": "Actualizar lista",
+    "syncing": "Actualizando…",
+    "noKey": "Falta la clave de Steam Web API: pégala en Ajustes › Cuentas y claves.",
+    "familyConnect": "Conectar préstamo familiar",
+    "familyDisconnect": "Desconectar préstamo familiar",
+    "familyCount": "{count} de préstamo familiar",
+    "familyFailed": "No se pudo leer el préstamo familiar. Prueba a actualizar; si sigue, conéctalo de nuevo.",
+    "familyQr": "Código QR para iniciar sesión en Steam",
+    "familyScan": "Escanéalo con la app de Steam del teléfono y aprueba el inicio de sesión. Otteretro guarda ese acceso cifrado en este equipo.",
+    "familyExpired": "El código venció: pide otro.",
+    "familyOtherAccount": "Esa no es la cuenta de Steam de este equipo."
   }
 }

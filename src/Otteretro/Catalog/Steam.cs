@@ -7,6 +7,9 @@ using Otteretro.Data;
 
 namespace Otteretro.Catalog;
 
+/// <param name="Shared">Cuántos juegos hay prestados.</param>
+public record SteamLibrary(bool HasKey, string? SyncedAt, bool Syncing, bool FamilyConnected, bool FamilyFailed, long Shared);
+
 /// <summary>
 /// Lo comprado en Steam como «lo tengo · versión PC», con horas y última vez (F1.8, §6.6). Tarea `steam.sync`:
 /// lee la cuenta detectada en loginusers.vdf, pide `GetOwnedGames` y guarda cada juego como origen de tienda.
@@ -25,7 +28,38 @@ public static partial class Steam
     record Owned(OwnedResponse? Response);
     record OwnedResponse(OwnedGame[]? Games);
     record OwnedGame(long Appid, string? Name, long PlaytimeForever, long RtimeLastPlayed);
-    public static long EnqueueSync(Database db) => TaskQueue.Enqueue(db, "steam.sync", "{}");
+    /// <summary>Encola la sincronización; si ya hay una esperando o en curso, es esa.</summary>
+    public static long EnqueueSync(Database db) => Pending(db) ?? TaskQueue.Enqueue(db, "steam.sync", "{}");
+
+    static long? Pending(Database db)
+    {
+        using var c = db.Open();
+        return c.ExecuteScalar<long?>("SELECT id FROM task WHERE kind = 'steam.sync' AND status IN ('queued', 'running') LIMIT 1");
+    }
+
+    public static HttpClient Http() => Handler is null ? Shared : new HttpClient(Handler);
+
+    public static SteamLibrary Library(Database db, Credentials credentials)
+    {
+        using var c = db.Open();
+        var settings = c.Query<(string Name, string Value)>("SELECT name, value FROM setting WHERE machine_id = '' AND name LIKE 'steam.%'")
+            .ToDictionary(x => x.Name, x => x.Value);
+        return new(!string.IsNullOrEmpty(credentials.Read("steam.apiKey")), settings.GetValueOrDefault(SyncedAt), Pending(db) is not null,
+            credentials.Read(SteamFamily.Credential) is not null, settings.GetValueOrDefault(FamilyFailed) == "1",
+            c.ExecuteScalar<long>("SELECT count(*) FROM source WHERE kind = 'store' AND store = 'steam' AND family_shared = 1"));
+    }
+
+    /// <summary>Deja de pedir el préstamo familiar y quita lo que venía prestado.</summary>
+    public static void DisconnectFamily(Database db, Credentials credentials)
+    {
+        credentials.Delete(SteamFamily.Credential);
+        using var c = db.Open();
+        c.Execute("DELETE FROM source WHERE kind = 'store' AND store = 'steam' AND family_shared = 1");
+        c.Execute("DELETE FROM setting WHERE machine_id = '' AND name = @FamilyFailed", new { FamilyFailed });
+    }
+
+    const string SyncedAt = "steam.syncedAt";
+    const string FamilyFailed = "steam.familyFailed";
 
     public static async Task Sync(TaskRun run, CancellationToken ct)
     {
@@ -34,13 +68,24 @@ public static partial class Steam
         var account = DetectAccount(LoginUsers()) ?? throw new TaskException(ApiError.Of("tasks.steam.noAccount"));
 
         // La clave va en la URL: por eso no pasa por api_cache y nunca se escribe la URL en un error o en el log.
-        var http = Handler is null ? Shared : new HttpClient(Handler);
+        var http = Http();
         using var response = await http.GetAsync($"{OwnedGamesUrl}?key={Uri.EscapeDataString(key)}&steamid={account}&include_appinfo=1&include_played_free_games=1", ct);
         if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             throw new TaskException(ApiError.Of("tasks.steam.badKey"));
         if (!response.IsSuccessStatusCode) throw new TaskException(ApiError.Of("tasks.steam.failed", ("status", ((int)response.StatusCode).ToString())));
         var games = JsonSerializer.Deserialize<Owned>(await response.Content.ReadAsStringAsync(ct), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower })
             ?.Response?.Games ?? [];
+
+        // Si el préstamo falla (token vencido, Steam caído), lo tuyo se guarda igual y lo prestado queda como estaba.
+        List<(long AppId, string? Name)>? family = null;
+        var failed = false;
+        if (run.Credentials.Read(SteamFamily.Credential) is { } token)
+            try { family = await SteamFamily.Shared(http, token, ct); }
+            catch (Exception e) when (e is HttpRequestException or JsonException)
+            {
+                failed = true;
+                run.Log(ApiError.Of("tasks.steam.familyFailed"), "warn");
+            }
 
         using (var c = run.Db.Open())
         using (var t = c.BeginTransaction())
@@ -49,8 +94,23 @@ public static partial class Steam
                 c.Execute("""
                     INSERT INTO source (kind, store, store_id, name, playtime, last_played) VALUES ('store', 'steam', @id, @Name, @PlaytimeForever, @last)
                     ON CONFLICT (store, store_id) WHERE kind = 'store'
-                    DO UPDATE SET name = excluded.name, playtime = excluded.playtime, last_played = excluded.last_played
+                    DO UPDATE SET name = excluded.name, playtime = excluded.playtime, last_played = excluded.last_played, family_shared = 0
                     """, new { id = g.Appid.ToString(), g.Name, g.PlaytimeForever, last = g.RtimeLastPlayed > 0 ? DateTimeOffset.FromUnixTimeSeconds(g.RtimeLastPlayed).UtcDateTime.ToString("O") : null }, t);
+            if (family is not null)
+            {
+                var owned = games.Select(g => g.Appid).ToHashSet();
+                var shared = family.Where(a => !owned.Contains(a.AppId)).ToList();
+                c.Execute("DELETE FROM source WHERE kind = 'store' AND store = 'steam' AND family_shared = 1 AND store_id NOT IN @ids",
+                    new { ids = shared.Select(a => a.AppId.ToString()).ToArray() }, t);
+                foreach (var (appId, name) in shared)
+                    c.Execute("""
+                        INSERT INTO source (kind, store, store_id, name, family_shared) VALUES ('store', 'steam', @id, @name, 1)
+                        ON CONFLICT (store, store_id) WHERE kind = 'store' DO UPDATE SET name = excluded.name, family_shared = 1
+                        """, new { id = appId.ToString(), name }, t);
+            }
+            foreach (var (name, value) in new[] { (SyncedAt, DateTime.UtcNow.ToString("O")), (FamilyFailed, failed ? "1" : "0") })
+                c.Execute("INSERT INTO setting (machine_id, name, value) VALUES ('', @name, @value) ON CONFLICT (name, machine_id) DO UPDATE SET value = excluded.value",
+                    new { name, value }, t);
             Link(c, t);
             t.Commit();
         }

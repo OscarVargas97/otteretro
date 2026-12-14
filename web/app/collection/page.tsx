@@ -175,7 +175,7 @@ function Collection() {
                 <tbody>
                   {unlinked.map((u, i) => (
                     <tr key={i}>
-                      <td>{u.name}</td>
+                      <td>{u.name}{Number(u.familyShared) === 1 && <> <span className="ot-badge ot-badge-info">{t("collection.familyShared")}</span></>}</td>
                       <td>{t(`store.${u.store as "steam"}`)}</td>
                       <td className="tabular">{hours(u.playtime)}</td>
                       <td>{u.lastPlayed ? format.dateTime(new Date(u.lastPlayed), { dateStyle: "medium" }) : "—"}</td>
