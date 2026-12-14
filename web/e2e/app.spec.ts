@@ -775,6 +775,13 @@ test("con mando se recorre la app: foco, barra de botones, buscar con el teclado
   await expect(pad.locator(".ot-padbar .ot-glyph").first()).toHaveText("A");
   await expect(pad.locator(".is-focus")).toHaveCount(1);
 
+  // Con otra ventana delante (un juego) el mando no hace nada.
+  await pad.evaluate(() => { document.hasFocus = () => false; });
+  await press(GUIDE);
+  await expect(pad.locator(".ot-quick")).toHaveCount(0);
+  await pad.evaluate(() => { delete (document as { hasFocus?: unknown }).hasFocus; });
+  await pad.waitForTimeout(100);
+
   // X abre la búsqueda; A en el campo abre el teclado; se escribe «qw» y Menú lo deja listo.
   await press(X);
   const field = pad.locator("#search");

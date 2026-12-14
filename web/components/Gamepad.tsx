@@ -90,7 +90,11 @@ function usePad(onPress: (a: Action) => void, onFamily: (f: Family) => void) {
     let frame = 0;
     const tick = (now: number) => {
       const pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p?.connected);
-      if (pad) {
+      // La Gamepad API sigue leyendo con la ventana en segundo plano (al jugar): sin foco no se atiende.
+      if (!document.hasFocus()) {
+        held.clear();
+        primed = false; // al volver, lo que siga apretado no cuenta
+      } else if (pad) {
         family.current(familyOf(pad.id));
         const [x = 0, y = 0] = pad.axes;
         const down = (a: Action) =>
