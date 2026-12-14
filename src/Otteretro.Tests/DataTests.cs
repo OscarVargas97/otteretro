@@ -6,6 +6,21 @@ namespace Otteretro.Tests;
 
 public class DataTests
 {
+    /// <summary>#485: con `steam_app` vacía se olvida qué catálogo se aplicó, y «buscar» lo vuelve a ofrecer.</summary>
+    [Fact]
+    public void AnEmptySteamAppForgetsTheAppliedCatalog()
+    {
+        using var tmp = new TempDir();
+        var db = new Database(tmp["otteretro.db"]);
+        Migrations.Apply(db, until: "0045_steam_app.sql");
+        using (var c = db.Open()) c.Execute("INSERT INTO setting (machine_id, name, value) VALUES ('', 'catalog.published', 'abc'), ('', 'catalog.version', 'v1')");
+
+        Migrations.Apply(db);
+
+        using var after = db.Open();
+        Assert.Equal(["catalog.version"], after.Query<string>("SELECT name FROM setting WHERE name LIKE 'catalog.%'"));
+    }
+
     [Fact]
     public void MigrationsAreIdempotent()
     {
