@@ -100,7 +100,7 @@ public static class CatalogUpdate
     /// Las recetas (#357): se reemplazan como lo demás, pero no cuentan para la compatibilidad (<see cref="AppColumns"/>): un catálogo sin ellas
     /// se aplica igual y la app usa las que trae incrustadas.
     /// </summary>
-    static readonly string[] RecipeTables = ["recipe", "recipe_console"];
+    static readonly string[] RecipeTables = ["recipe", "recipe_console", "steam_app"];
 
     record Asset(string Name, string BrowserDownloadUrl);
     record Release(string TagName, bool Draft, List<Asset> Assets, string? PublishedAt = null);

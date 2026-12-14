@@ -29,6 +29,7 @@ public class SteamTests
         public string? SteamQuery;
         public string Family = """{ "apps": [] }""";
         public bool FamilyDown;
+        public string? StoreItems;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -48,6 +49,7 @@ public class SteamTests
             if (url.Contains("GenerateAccessTokenForApp")) json = FamilyDown ? null : """{ "response": { "access_token": "acceso" } }""";
             if (url.Contains("GetFamilyGroupForUser")) json = """{ "response": { "family_groupid": "5" } }""";
             if (url.Contains("GetSharedLibraryApps")) json = $$"""{ "response": {{Family}} }""";
+            if (url.StartsWith(Steam.StoreItemsUrl)) json = StoreItems;
             return json is null
                 ? new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("[]") }
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
@@ -65,6 +67,56 @@ public class SteamTests
 
     // header.{"sub":"76561190000000002"}.firma
     const string Token = "e30.eyJzdWIiOiI3NjU2MTE5MDAwMDAwMDAwMiJ9.x";
+
+    /// <summary>Una colección enlaza cada juego, sin repartir sus horas, y cada uno abre su .exe solo si está dentro de la carpeta.</summary>
+    [Fact]
+    public async Task ACollectionLinksEachGameAndFindsItsExe()
+    {
+        await using var f = new Fixture(Keys);
+        Directory.CreateDirectory(f.Tmp["config"]);
+        Steam.LoginUsersPath = Path.Combine(f.Tmp["config"], "loginusers.vdf");
+        File.WriteAllText(Steam.LoginUsersPath, LoginUsers);
+        var game = Path.Combine(f.Tmp["steamapps"], "common", "Coleccion");
+        Directory.CreateDirectory(game);
+        File.WriteAllText(Path.Combine(game, "uno.exe"), "");
+        File.WriteAllText(f.Tmp["fuera.exe"], ""); // existe, pero está fuera del juego
+        File.WriteAllText(Path.Combine(f.Tmp["steamapps"], "appmanifest_70.acf"), "\"installdir\"  \"Coleccion\"");
+        using (var c = f.Db.Open())
+            c.Execute("""
+                INSERT INTO catalog.saga (id, name) VALUES (1, 'S');
+                INSERT INTO catalog.game (id, saga_id, name_es) VALUES (1, 1, 'Uno'), (2, 1, 'Dos');
+                INSERT INTO catalog.version (id, game_id, platform) VALUES (1, 1, 'pc'), (2, 2, 'pc');
+                INSERT INTO catalog.steam_app (app_id, version_id, run) VALUES (70, 1, 'uno.exe'), (70, 2, '..\..\fuera.exe');
+                """);
+
+        for (var i = 0; i < 2; i++) Assert.Equal("done", (await f.Run(Steam.EnqueueSync(f.Db))).Status); // dos veces: no duplica
+
+        using (var c = f.Db.Open())
+            Assert.Equal(["1|", "2|"], c.Query<string>("SELECT version_id || '|' || IFNULL(playtime, '') FROM source WHERE store_id = '70' ORDER BY version_id"));
+        Assert.Equal(Path.Combine(game, "uno.exe"), Steam.GameExe(f.Db, "70", 1));
+        Assert.Null(Steam.GameExe(f.Db, "70", 2));
+    }
+
+    /// <summary>Programas, playtests y builds de prueba sin página no se listan; si la tienda falla, no se borra nada.</summary>
+    [Fact]
+    public async Task ToolsAndPlaytestsAreNotListed()
+    {
+        await using var f = new Fixture(Keys);
+        Steam.LoginUsersPath = f.Tmp["loginusers.vdf"];
+        File.WriteAllText(Steam.LoginUsersPath, LoginUsers);
+        string Listed()
+        {
+            using var c = f.Db.Open();
+            return string.Join(",", c.Query<long>("SELECT CAST(store_id AS INTEGER) FROM source ORDER BY 1"));
+        }
+
+        Assert.Equal("done", (await f.Run(Steam.EnqueueSync(f.Db))).Status); // la tienda no responde
+        Assert.Equal("70,220,999", Listed());
+
+        servers.StoreItems = """{ "response": { "store_items": [ { "appid": 70, "type": 0 }, { "appid": 220, "type": 6 } ] } }""";
+        Assert.Equal("done", (await f.Run(Steam.EnqueueSync(f.Db))).Status);
+        Assert.Equal("70,999", Listed()); // 999 no tiene página y su nombre no es de prueba: se queda
+    }
 
     /// <summary>#479: entran los juegos prestados (no los tuyos ni los no compartibles), se quitan al dejar de prestarse y un fallo no borra.</summary>
     [Fact]
