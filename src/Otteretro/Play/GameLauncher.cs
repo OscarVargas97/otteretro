@@ -60,6 +60,19 @@ public static class GameLauncher
         if (chosen?.Split(':') is ["pc", var pc]) version = long.Parse(pc, System.Globalization.CultureInfo.InvariantCulture);
         if (SteamApp(db, version) is { } app)
         {
+            // Un juego de una colección abre su propio .exe; hace falta decirle a Steam de qué juego es o vuelve al selector.
+            if (Catalog.Steam.Running() && Catalog.Steam.GameExe(db, app, version) is { } own)
+                return Track(db, machine, version, "otteretro", () =>
+                {
+                    Environment.SetEnvironmentVariable("SteamAppId", app);
+                    Environment.SetEnvironmentVariable("SteamGameId", app);
+                    try { Launch(own, [], Path.GetDirectoryName(own)!); }
+                    finally
+                    {
+                        Environment.SetEnvironmentVariable("SteamAppId", null);
+                        Environment.SetEnvironmentVariable("SteamGameId", null);
+                    }
+                });
             if (!OpenUrl($"steam://rungameid/{app}")) return ApiError.Of("steam.notInstalled");
             // Sin señal del juego en los primeros segundos no hay sesión: la ficha dice «Jugando…» un rato (decisión 381).
             return FindSteamGame(app) is { } wait ? Track(db, machine, version, "steam", wait) : null;
