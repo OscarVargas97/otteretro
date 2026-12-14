@@ -87,9 +87,16 @@ public static partial class Steam
                 run.Log(ApiError.Of("tasks.steam.familyFailed"), "warn");
             }
 
+        // Programas y playtests no son juegos: ni se guardan ni se quedan.
+        var all = games.Select(g => (g.Appid, g.Name)).Concat(family ?? []).ToList();
+        var hidden = await NotGames(http, all, ct);
+        games = games.Where(g => !hidden.Contains(g.Appid)).ToArray();
+        family = family?.Where(a => !hidden.Contains(a.AppId)).ToList();
+
         using (var c = run.Db.Open())
         using (var t = c.BeginTransaction())
         {
+            c.Execute("DELETE FROM source WHERE kind = 'store' AND store = 'steam' AND store_id IN @ids", new { ids = hidden.Select(x => x.ToString()).ToArray() }, t);
             foreach (var g in games)
                 c.Execute("""
                     INSERT INTO source (kind, store, store_id, name, playtime, last_played) VALUES ('store', 'steam', @id, @Name, @PlaytimeForever, @last)
@@ -116,6 +123,42 @@ public static partial class Steam
         }
         run.Report(100, ApiError.Of("tasks.steam.synced", ("count", games.Length.ToString())));
     }
+
+    public const string StoreItemsUrl = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/";
+    const int Software = 6, Playtest = 12;
+
+    /// <summary>
+    /// Lo que no es un juego según la tienda: programas y playtests. Sin página (no tiene tipo) solo si el nombre lo dice, porque un juego
+    /// retirado de la tienda tampoco la tiene. Si la tienda no responde, no se oculta nada.
+    /// </summary>
+    static async Task<HashSet<long>> NotGames(HttpClient http, List<(long AppId, string? Name)> apps, CancellationToken ct)
+    {
+        var hidden = new HashSet<long>();
+        try
+        {
+            foreach (var batch in apps.Chunk(100))
+            {
+                var query = JsonSerializer.Serialize(new
+                {
+                    ids = batch.Select(a => new { appid = a.AppId }),
+                    context = new { language = "english", country_code = "US" },
+                });
+                using var response = await http.GetAsync($"{StoreItemsUrl}?input_json={Uri.EscapeDataString(query)}", ct);
+                if (!response.IsSuccessStatusCode) return [];
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                if (!json.RootElement.GetProperty("response").TryGetProperty("store_items", out var items)) return [];
+                var types = items.EnumerateArray().Where(i => i.TryGetProperty("type", out _) && i.TryGetProperty("appid", out _))
+                    .ToDictionary(i => i.GetProperty("appid").GetInt64(), i => i.GetProperty("type").GetInt32());
+                foreach (var (id, name) in batch)
+                    if (types.TryGetValue(id, out var type) ? type is Software or Playtest : TestBuild().IsMatch(name ?? "")) hidden.Add(id);
+            }
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException) { return []; }
+        return hidden;
+    }
+
+    [GeneratedRegex(@"\bplaytest\b|\bPTS\b|\bstaging branch\b|\btest server\b", RegexOptions.IgnoreCase)]
+    private static partial Regex TestBuild();
 
     /// <summary>Enlaza los orígenes de Steam sueltos con la versión de PC que tiene ese id de Steam.</summary>
     public static void Link(Microsoft.Data.Sqlite.SqliteConnection c, Microsoft.Data.Sqlite.SqliteTransaction? t = null) =>
