@@ -438,6 +438,30 @@ public static class CatalogEndpoints
         api.MapGet("/steam", Results<Ok<Catalog.SteamStatus>, Conflict<ApiError>> (AppSession s) =>
             Db(s) is { } db ? TypedResults.Ok(Catalog.SteamExport.Status(db, Environment.ProcessPath!)) : NoData());
 
+        // La lista de lo que tienes en Steam: actualizarla y conectar el préstamo familiar (#479).
+        api.MapGet("/steam/library", Results<Ok<Catalog.SteamLibrary>, Conflict<ApiError>> (AppSession s, SecretBox box) =>
+            Db(s) is { } db ? TypedResults.Ok(Catalog.Steam.Library(db, new Credentials(db, s.Config.MachineId, box))) : NoData());
+        api.MapPost("/steam/library", Results<Ok<long>, Conflict<ApiError>> (AppSession s) =>
+            Db(s) is { } db ? TypedResults.Ok(Catalog.Steam.EnqueueSync(db)) : NoData());
+        api.MapPost("/steam/family", async Task<Results<Ok<Catalog.SteamLogin>, Conflict<ApiError>>> (CancellationToken ct) =>
+        {
+            if (Catalog.Steam.DetectAccount(Catalog.Steam.LoginUsers()) is not { } account) return TypedResults.Conflict(ApiError.Of("tasks.steam.noAccount"));
+            try { return TypedResults.Ok(await Catalog.SteamFamily.Begin(Catalog.Steam.Http(), account, ct)); }
+            catch (HttpRequestException e) { return TypedResults.Conflict(ApiError.Of("tasks.steam.failed", ("status", ((int?)e.StatusCode)?.ToString() ?? "-"))); }
+        });
+        api.MapPost("/steam/family/poll", async Task<Results<Ok<Catalog.SteamLogin>, Conflict<ApiError>>> (AppSession s, SecretBox box, CancellationToken ct) =>
+        {
+            if (Db(s) is not { } db) return NoData();
+            var login = await Catalog.SteamFamily.Poll(Catalog.Steam.Http(), new Credentials(db, s.Config.MachineId, box), ct);
+            if (login.Status == "done") Catalog.Steam.EnqueueSync(db);
+            return TypedResults.Ok(login);
+        });
+        api.MapDelete("/steam/family", Results<NoContent, Conflict<ApiError>> (AppSession s, SecretBox box) =>
+        {
+            if (Db(s) is not { } db) return NoData();
+            Catalog.Steam.DisconnectFamily(db, new Credentials(db, s.Config.MachineId, box));
+            return TypedResults.NoContent();
+        });
         api.MapGet("/steam/export", Results<Ok<Catalog.SteamChanges>, Conflict<ApiError>> (AppSession s) =>
             Db(s) is { } db ? TypedResults.Ok(Catalog.SteamExport.Changes(db, s.Config.MachineId, Environment.ProcessPath!)) : NoData());
 

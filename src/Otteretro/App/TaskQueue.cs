@@ -220,6 +220,9 @@ public sealed class TaskQueue(AppSession session, Events events, FolderMoveServi
                         if (OnOpen && Libraries.DiskTasks.EnqueueMigrateIfPending(db) is null) Libraries.Scan.Enqueue(db);
                         // Versiones nuevas de emuladores y ports al abrir (decisión 294); después, una vez al día.
                         if (OnOpen) Libraries.ToolUpdates.Enqueue(db);
+                        // La lista de Steam se pone al día al abrir (#479); sin clave no se intenta.
+                        if (OnOpen && new Credentials(db, session.Config.MachineId, box).List().Any(k => k.Id == "steam.apiKey" && k.Saved))
+                            Catalog.Steam.EnqueueSync(db);
                     }
                     if (OnOpen)
                     {

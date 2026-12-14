@@ -27,6 +27,8 @@ public class SteamTests
     sealed class FakeServers : HttpMessageHandler
     {
         public string? SteamQuery;
+        public string Family = """{ "apps": [] }""";
+        public bool FamilyDown;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -43,6 +45,9 @@ public class SteamTests
                         { "appid": 999, "name": "Algo que IGDB no tiene", "playtime_forever": 5, "rtime_last_played": 0 } ] } }
                     """;
             }
+            if (url.Contains("GenerateAccessTokenForApp")) json = FamilyDown ? null : """{ "response": { "access_token": "acceso" } }""";
+            if (url.Contains("GetFamilyGroupForUser")) json = """{ "response": { "family_groupid": "5" } }""";
+            if (url.Contains("GetSharedLibraryApps")) json = $$"""{ "response": {{Family}} }""";
             return json is null
                 ? new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("[]") }
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
@@ -57,6 +62,43 @@ public class SteamTests
     }
 
     static readonly (string, string)[] Keys = [("steam.apiKey", "clave")];
+
+    // header.{"sub":"76561190000000002"}.firma
+    const string Token = "e30.eyJzdWIiOiI3NjU2MTE5MDAwMDAwMDAwMiJ9.x";
+
+    /// <summary>#479: entran los juegos prestados (no los tuyos ni los no compartibles), se quitan al dejar de prestarse y un fallo no borra.</summary>
+    [Fact]
+    public async Task FamilyLibraryIsAddedRemovedAndKeptOnFailure()
+    {
+        await using var f = new Fixture([.. Keys, (SteamFamily.Credential, Token)]);
+        Steam.LoginUsersPath = f.Tmp["loginusers.vdf"];
+        File.WriteAllText(Steam.LoginUsersPath, LoginUsers);
+        servers.Family = """
+            { "apps": [ { "appid": 70, "name": "Half-Life", "app_type": 1 },
+                        { "appid": 400, "name": "Portal", "app_type": 1 },
+                        { "appid": 401, "name": "No compartible", "app_type": 1, "exclude_reason": 3 },
+                        { "appid": 402, "name": "Una herramienta", "app_type": 4 } ] }
+            """;
+        string Shared()
+        {
+            using var c = f.Db.Open();
+            return string.Join(",", c.Query<string>("SELECT store_id FROM source WHERE family_shared = 1 ORDER BY store_id"));
+        }
+
+        Assert.Equal("done", (await f.Run(Steam.EnqueueSync(f.Db))).Status);
+        Assert.Equal("400", Shared()); // el 70 es tuyo
+
+        servers.FamilyDown = true;
+        Assert.Equal("done", (await f.Run(Steam.EnqueueSync(f.Db))).Status);
+        Assert.Equal("400", Shared());
+        Assert.True(Steam.Library(f.Db, f.Credentials).FamilyFailed);
+
+        servers.FamilyDown = false;
+        servers.Family = """{ "apps": [] }""";
+        Assert.Equal("done", (await f.Run(Steam.EnqueueSync(f.Db))).Status);
+        Assert.Equal("", Shared());
+        Assert.False(Steam.Library(f.Db, f.Credentials).FamilyFailed);
+    }
 
     /// <summary>Listo cuando de F1.8: después de sincronizar, Half-Life sale como «lo tengo» con sus horas.</summary>
     [Fact]

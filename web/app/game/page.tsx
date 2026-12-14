@@ -208,7 +208,7 @@ function Stores({ stores }: { stores: (GameDetail["versions"][number]["stores"][
           <tbody>
             {stores.map((s, i) => (
               <tr key={i}>
-                <td>{t(`store.${s.store as "steam"}`)}</td>
+                <td>{t(`store.${s.store as "steam"}`)}{Number(s.familyShared) === 1 && <> <span className="ot-badge ot-badge-info">{t("collection.familyShared")}</span></>}</td>
                 <td>{consoleName(s.platform)}</td>
                 <td className="tabular">{hours(s.playtime)}</td>
                 <td>{s.lastPlayed ? format.dateTime(new Date(s.lastPlayed), { dateStyle: "medium" }) : "—"}</td>

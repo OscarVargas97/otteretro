@@ -31,7 +31,7 @@ public record SagaPage(List<SagaCard> Items, int Total);
 
 /// <summary>Un tramo de los juegos de una saga (#177).</summary>
 public record GamePage(List<GameCard> Items, int Total);
-public record StoreEntry(string Store, string? Name, long? Playtime, string? LastPlayed);
+public record StoreEntry(string Store, string? Name, long? Playtime, string? LastPlayed, long FamilyShared);
 /// <param name="Path">Ruta completa (en su última ubicación conocida).</param>
 /// <param name="Component">BASE, UPD o DLC (Switch); null en lo demás.</param>
 /// <param name="Verified">Su SHA-1 coincide con el DAT (#179).</param>
@@ -346,7 +346,7 @@ public static class CatalogQueries
         var games = Games(db, c, where + " LIMIT @limit OFFSET @offset", new { platform, limit, offset });
         // Lo de Steam que IGDB no tiene va una sola vez, con el primer tramo.
         var unlinked = platform == "pc" && filter != "missing" && offset == 0
-            ? c.Query<StoreEntry>("SELECT store, name, playtime, last_played AS LastPlayed FROM source WHERE kind = 'store' AND version_id IS NULL ORDER BY name").ToList()
+            ? c.Query<StoreEntry>("SELECT store, name, playtime, last_played AS LastPlayed, family_shared AS FamilyShared FROM source WHERE kind = 'store' AND version_id IS NULL ORDER BY name").ToList()
             : [];
         return new CollectionPage(games, unlinked, total);
     }
@@ -358,8 +358,8 @@ public static class CatalogQueries
             "SELECT g.id, g.name_es, g.original_name, g.year, g.saga_id, s.name FROM game g LEFT JOIN saga s ON s.id = g.saga_id WHERE g.id = @id", new { id });
         if (g.Id == 0) return null;
 
-        var stores = c.Query<(long VersionId, string Store, string? Name, long? Playtime, string? LastPlayed)>("""
-            SELECT o.version_id, o.store, o.name, o.playtime, o.last_played FROM source o JOIN version v ON v.id = o.version_id
+        var stores = c.Query<(long VersionId, string Store, string? Name, long? Playtime, string? LastPlayed, long FamilyShared)>("""
+            SELECT o.version_id, o.store, o.name, o.playtime, o.last_played, o.family_shared FROM source o JOIN version v ON v.id = o.version_id
             WHERE v.game_id = @id AND o.kind = 'store'
             """, new { id }).ToList();
         var files = c.Query<(long Id, long VersionId, string Root, string Relative, string? Component, long? Size, bool Verified, string? Executable)>("""
@@ -371,7 +371,7 @@ public static class CatalogQueries
         var versions = c.Query<(long Id, string Platform, string Kind, long? Year)>("SELECT id, platform, kind, year FROM version WHERE game_id = @id", new { id })
             .OrderBy(v => order.IndexOf(v.Platform)).ThenBy(v => v.Year)
             .Select(v => new VersionRow(v.Id, v.Platform, v.Kind, (int?)v.Year,
-                stores.Where(s => s.VersionId == v.Id).Select(s => new StoreEntry(s.Store, s.Name, s.Playtime, s.LastPlayed)).ToList(),
+                stores.Where(s => s.VersionId == v.Id).Select(s => new StoreEntry(s.Store, s.Name, s.Playtime, s.LastPlayed, s.FamilyShared)).ToList(),
                 files.Where(f => f.VersionId == v.Id).Select(f => new FileEntry(f.Id, Path.Combine(f.Root, f.Relative), f.Component, f.Size, f.Verified,
                     f.Executable, f.Executable is null ? null : Libraries.Scan.Executables(Path.Combine(f.Root, f.Relative)))).ToList()))
             .ToList();

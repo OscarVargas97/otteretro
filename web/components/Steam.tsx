@@ -2,10 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { useFormatter, useTranslations } from "next-intl";
+import { useEffect, type ReactNode } from "react";
 import { request } from "@/lib/client";
-import type { SteamChanges, SteamEntry, SteamStatus } from "@/lib/types";
+import { useDescribeError } from "@/lib/i18n";
+import type { SteamChanges, SteamEntry, SteamLibrary, SteamLogin, SteamStatus } from "@/lib/types";
 import { useTasks } from "./Tasks";
 
 /** La cuenta, Steam ROM Manager y lo que se puede marcar; y lo marcado con sus diferencias (#401, #402). Ambas bajo ["steam"]. */
@@ -67,4 +68,63 @@ export function useExport() {
   const task = useTasks().find((x) => String(x.id) === String(run.data));
   const busy = run.isPending || (!!task && (task.status === "queued" || task.status === "running"));
   return { run, task, busy };
+}
+
+/** Lo que tienes en Steam (#479): actualizar la lista y conectar el préstamo familiar escaneando un QR con la app de Steam. */
+export function SteamLibraryPanel() {
+  const t = useTranslations("steam");
+  const describe = useDescribeError();
+  const format = useFormatter();
+  const cache = useQueryClient();
+  const refresh = () => cache.invalidateQueries({ queryKey: ["steam"] });
+  const library = useQuery({
+    queryKey: ["steam", "library"],
+    queryFn: () => request<SteamLibrary>("/api/steam/library"),
+    refetchInterval: (q) => (q.state.data?.syncing ? 2000 : false),
+  });
+  const sync = useMutation({ mutationFn: () => request<number>("/api/steam/library", { method: "POST" }), onSuccess: refresh });
+  const begin = useMutation({ mutationFn: () => request<SteamLogin>("/api/steam/family", { method: "POST" }) });
+  const poll = useQuery({
+    queryKey: ["steamLogin", begin.submittedAt],
+    queryFn: () => request<SteamLogin>("/api/steam/family/poll", { method: "POST" }),
+    enabled: begin.data?.status === "pending",
+    refetchInterval: (q) => (!q.state.data || q.state.data.status === "pending" ? 5000 : false),
+  });
+  const disconnect = useMutation({ mutationFn: () => request<void>("/api/steam/family", { method: "DELETE" }), onSuccess: () => { begin.reset(); refresh(); } });
+  const login = poll.data ?? begin.data;
+  const status = login?.status;
+  useEffect(() => {
+    if (status === "done") cache.invalidateQueries({ queryKey: ["steam"] });
+  }, [status, cache]);
+
+  const l = library.data;
+  if (!l) return null;
+  const error = sync.error ?? begin.error ?? poll.error ?? disconnect.error;
+  return (
+    <div className="panel">
+      <span className="small">
+        {l.syncedAt ? t("syncedAt", { date: format.dateTime(new Date(l.syncedAt), { dateStyle: "medium", timeStyle: "short" }) }) : t("neverSynced")}
+        {l.familyConnected && <span className="muted"> · {t("familyCount", { count: Number(l.shared) })}</span>}
+      </span>
+      {!l.hasKey && <span className="small muted">{t("noKey")}</span>}
+      {l.familyFailed && <p className="error small" role="alert">{t("familyFailed")}</p>}
+      <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button className="ot-btn ot-btn-sm" type="button" disabled={!l.hasKey || l.syncing || sync.isPending} onClick={() => sync.mutate()}>
+          {l.syncing ? t("syncing") : t("sync")}
+        </button>
+        {(!l.familyConnected || l.familyFailed) && <button className="ot-btn ot-btn-sm" type="button" disabled={begin.isPending || status === "pending"} onClick={() => begin.mutate()}>{t("familyConnect")}</button>}
+        {l.familyConnected && <button className="ot-btn ot-btn-sm ot-btn-ghost" type="button" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>{t("familyDisconnect")}</button>}
+      </span>
+      {status === "pending" && login?.qr && (
+        <div role="status">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={login.qr} alt={t("familyQr")} width={200} height={200} />
+          <p className="small" style={{ margin: 0 }}>{t("familyScan")}</p>
+        </div>
+      )}
+      {status === "expired" && <p className="small" role="status">{t("familyExpired")}</p>}
+      {status === "otherAccount" && <p className="error small" role="alert">{t("familyOtherAccount")}</p>}
+      {error && <p className="error small" role="alert">{describe(error)}</p>}
+    </div>
+  );
 }

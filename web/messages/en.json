@@ -355,7 +355,8 @@
         "exported": "Exported to Steam: {added} new, {changed} changed and {removed} removed.",
         "noSrm": "Steam ROM Manager is not installed: the manifests were left in {folder}. Install it in Tools and export again.",
         "srmFailed": "Steam ROM Manager ended with an error ({code}). Close Steam and try again.",
-        "srmConfig": "Could not read the Steam ROM Manager configuration ({file}): check it before exporting."
+        "srmConfig": "Could not read the Steam ROM Manager configuration ({file}): check it before exporting.",
+        "familyFailed": "Couldn't read Family Sharing. Try updating; if it keeps failing, connect it again."
       },
       "extra": {
         "progress": "{done} of {total} games",
@@ -966,7 +967,8 @@
         "owned": "You already have it verified"
       },
       "noneTitle": "Nothing to show with this filter",
-      "noneText": "Import a folder, drop your games in Entrada or try another filter."
+      "noneText": "Import a folder, drop your games in Entrada or try another filter.",
+      "familyShared": "Family Sharing"
     },
     "game": {
       "noneTitle": "Pick a game",
@@ -1655,6 +1657,19 @@
     "more": "Add more games ({count})",
     "noneMarked": "Nothing is marked: choose below what goes to Steam.",
     "emptyTitle": "Nothing to export",
-    "emptyText": "Once you have games on your disks, mark them here to take them to Steam by saga."
+    "emptyText": "Once you have games on your disks, mark them here to take them to Steam by saga.",
+    "syncedAt": "List updated: {date}",
+    "neverSynced": "Your Steam list hasn't been updated yet.",
+    "sync": "Update list",
+    "syncing": "Updating…",
+    "noKey": "The Steam Web API key is missing: paste it in Settings › Accounts and keys.",
+    "familyConnect": "Connect Family Sharing",
+    "familyDisconnect": "Disconnect Family Sharing",
+    "familyCount": "{count} from Family Sharing",
+    "familyFailed": "Couldn't read Family Sharing. Try updating; if it keeps failing, connect it again.",
+    "familyQr": "QR code to sign in to Steam",
+    "familyScan": "Scan it with the Steam app on your phone and approve the sign-in. Otteretro stores that access encrypted on this computer.",
+    "familyExpired": "The code expired: ask for another one.",
+    "familyOtherAccount": "That isn't the Steam account on this computer."
   }
 }
