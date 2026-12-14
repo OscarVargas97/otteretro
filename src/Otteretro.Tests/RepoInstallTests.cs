@@ -123,6 +123,44 @@ public class RepoInstallTests
         Assert.Empty(Directory.GetDirectories(Path.GetDirectoryName(installed.Path)!, "*.parcial"));
     }
 
+    /// <summary>#489: el instalador recibe en {rom} el archivo del juego de su port; sin él, se dice qué falta.</summary>
+    [Fact]
+    public async Task AnInstallerThatAsksForTheRomGetsIt()
+    {
+        if (!OperatingSystem.IsWindows()) return; // el instalador falso es un .cmd
+        await using var f = new Fixture();
+        Disk.Create(f.Db, f.Tmp["E"], "E:");
+        Directory.CreateDirectory(f.Tmp[@"datos\data\recetas"]);
+        File.WriteAllText(f.Tmp[@"datos\data\recetas\pide-rom.json"], """
+            { "id": "pide-rom", "name": "Pide ROM", "kind": "port", "folder": "Nintendo DS", "detect": "Juego.exe",
+              "port": "https://github.com/a/b", "installer": ["{dir}", "/ROM={rom}"] }
+            """);
+        Recipes.LocalFolder = Recipes.LocalFolder;
+        Installs.Handler = new Fake("@echo off\r\necho %*> \"%~1\\Juego.exe\"\r\n"u8.ToArray());
+        try
+        {
+            var job = new InstallJob("pide-rom", "1.0", Url: "https://example.com/Setup-1.0.cmd");
+            var missing = await Run(f, job);
+            Assert.Equal(("error", "install.needsRom"), (missing.Status, missing.Detail?.Code));
+
+            var disk = Disk.DefaultDisk(f.Db)!;
+            File.WriteAllText(Path.Combine(disk.Path, "juego.nds"), "");
+            using (var c = f.Db.Open())
+                c.Execute("""
+                    INSERT INTO catalog.saga (id, name) VALUES (1, 'S');
+                    INSERT INTO catalog.game (id, saga_id, name_es) VALUES (1, 1, 'Juego');
+                    INSERT INTO catalog.version (id, game_id, platform) VALUES (1, 1, 'ds');
+                    INSERT INTO catalog.port (id, console, game, project, kind, status, link, source, added, game_id)
+                        VALUES (1, 'ds', 'Juego', 'p', 'recomp', 'playable', 'https://github.com/a/b', 'manual', '2026-12-14', 1);
+                    INSERT INTO source (kind, library_id, relative_path, console, version_id) VALUES ('file', @Id, 'juego.nds', 'ds', 1);
+                    """, disk);
+            Assert.Equal("done", (await Run(f, job with { Version = "1.1" })).Status);
+        }
+        finally { Installs.Handler = null; }
+        var installed = Assert.Single(Installs.List(f.Db));
+        Assert.Contains("juego.nds", File.ReadAllText(Path.Combine(installed.Path!, "Juego.exe")));
+    }
+
     /// <summary>#467: un port cuya receta publica en Forgejo (SkyRecomp, en codefloe) se instala con un clic, como uno de GitHub.</summary>
     [Fact]
     public async Task APortWithItsReleasesInForgejoIsOneClick()

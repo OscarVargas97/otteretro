@@ -347,8 +347,9 @@ public static class Installs
             else if (target.Recipe?.Installer is { } args)
             {
                 // Un instalador (NX2navi-Setup.exe, #443): se corre en silencio sobre la carpeta a medias y de ahí sigue como un zip.
+                var filled = InstallerArgs(run.Db, target.Recipe, job.Port, args, partial);
                 Directory.CreateDirectory(partial);
-                await RunInstaller(stored, args.Select(a => a.Replace("{dir}", partial)), partial, ct);
+                await RunInstaller(stored, filled, partial, ct);
             }
             else
             {
@@ -396,6 +397,27 @@ public static class Installs
         {
             Directory.Delete(work, recursive: true);
         }
+    }
+
+    /// <summary>Los argumentos de un instalador: {dir} es su carpeta y {rom} (#489), el archivo de tu juego que ese port necesita.</summary>
+    static List<string> InstallerArgs(Database db, Recipe recipe, long? port, List<string> args, string dir)
+    {
+        string? rom = null;
+        if (args.Any(a => a.Contains("{rom}")))
+        {
+            var disks = Disk.List(db).Where(d => d.Connected).ToList();
+            using var c = db.Open();
+            rom = c.Query<(string LibraryId, string Relative)>("""
+                SELECT s.library_id, s.relative_path FROM port p
+                JOIN version v ON v.game_id = p.game_id AND v.platform = p.console
+                JOIN source s ON s.version_id = v.id AND s.kind = 'file' AND coalesce(s.component, 'BASE') = 'BASE'
+                WHERE p.id = @port OR (@port IS NULL AND p.link = @link) ORDER BY s.modified, s.id
+                """, new { port, link = recipe.Port })
+                .Select(r => disks.FirstOrDefault(d => d.Id == r.LibraryId) is { } disk ? System.IO.Path.Combine(disk.Path, r.Relative) : null)
+                .FirstOrDefault(f => f is not null && File.Exists(f))
+                ?? throw new TaskException(ApiError.Of("install.needsRom", ("name", recipe.Name)));
+        }
+        return args.Select(a => a.Replace("{dir}", dir).Replace("{rom}", rom)).ToList();
     }
 
     /// <summary>Instaladores que traen algunas releases junto al emulador (Fritchii: vc_redist.x64.exe): no son su ejecutable.</summary>
