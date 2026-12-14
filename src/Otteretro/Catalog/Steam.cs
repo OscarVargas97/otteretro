@@ -195,18 +195,43 @@ public static partial class Steam
     /// <summary>Para las pruebas: si el cliente de Steam está abierto.</summary>
     public static Func<bool> Running { get; set; } = () => System.Diagnostics.Process.GetProcessesByName("steam").Length > 0;
 
-    /// <summary>
-    /// El .exe de un juego dentro de una colección instalada, o null. `run` llega del catálogo (que puede ser un fork): solo vale un
-    /// .exe que exista dentro de la carpeta del juego.
-    /// </summary>
+    /// <summary>El .exe de un juego dentro de un pack instalado, o null si no se sabe con seguridad (se abre el pack).</summary>
     public static string? GameExe(Database db, string appId, long version)
     {
-        string? run;
+        List<(long Version, string Name)> games;
         using (var c = db.Open())
-            run = c.ExecuteScalar<string?>("SELECT run FROM steam_app WHERE app_id = @appId AND version_id = @version", new { appId, version });
-        if (run is null || !run.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || InstallFolder(appId) is not { } folder) return null;
-        var exe = Path.GetFullPath(Path.Combine(folder, run));
-        return exe.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && File.Exists(exe) ? exe : null;
+            games = c.Query<(long, string)>("SELECT v.id, g.name_es FROM steam_app a JOIN version v ON v.id = a.version_id JOIN game g ON g.id = v.game_id WHERE a.app_id = @appId", new { appId }).ToList();
+        if (games.Count < 2 || InstallFolder(appId) is not { } folder || !Directory.Exists(folder)) return null;
+        var exes = Directory.GetFiles(folder, "*.exe").Select(f => Path.GetFileName(f)).ToList();
+        return Match(games, exes).TryGetValue(version, out var exe) ? Path.Combine(folder, exe) : null;
+    }
+
+    /// <summary>
+    /// Qué .exe es cada juego de un pack, por nombre: mismas palabras; si no, todas las del .exe dentro del título; y si al final queda un
+    /// solo juego y un solo .exe de la misma serie, ese. Lanzadores e instaladores no cuentan.
+    /// </summary>
+    public static Dictionary<long, string> Match(IReadOnlyList<(long Version, string Name)> games, IReadOnlyList<string> exes)
+    {
+        static List<string> Words(string text) => Regex.Split(text.ToLowerInvariant(), "[^a-z0-9]+")
+            .Where(w => w.Length > 0 && w is not ("the" or "re" or "hd" or "remix" or "final" or "mix")).ToList();
+        var left = games.ToDictionary(g => g.Version, g => Words(g.Name));
+        var free = exes.Where(e => !Regex.IsMatch(e, "launcher|theater|waittitle|unins|setup|crash|redist|config", RegexOptions.IgnoreCase))
+            .ToDictionary(e => e, e => Words(Path.GetFileNameWithoutExtension(e)));
+        var found = new Dictionary<long, string>();
+        void Take(Func<List<string>, List<string>, bool> fits)
+        {
+            var pairs = left.SelectMany(g => free.Where(e => e.Value.Count > 0 && fits(e.Value, g.Value)).Select(e => (g.Key, e.Key))).ToList();
+            foreach (var (game, exe) in pairs.Where(p => pairs.Count(x => x.Item1 == p.Item1) == 1 && pairs.Count(x => x.Item2 == p.Item2) == 1))
+            {
+                found[game] = exe;
+                left.Remove(game);
+                free.Remove(exe);
+            }
+        }
+        Take((exe, game) => exe.Order().SequenceEqual(game.Order()));
+        Take((exe, game) => !exe.Except(game).Any());
+        if (found.Count > 0 && left.Count == 1) Take((exe, game) => game.Count > 0 && exe[0] == game[0]);
+        return found;
     }
 
     static string? InstallFolder(string appId)
